@@ -1,0 +1,120 @@
+version: '3.8'
+
+services:
+  # MQTT Broker
+  mosquitto:
+    build: ./mqtt-broker
+    container_name: smart-farm-mosquitto
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_logs:/mosquitto/log
+    restart: unless-stopped
+    networks:
+      - farm-network
+
+  # Backend API
+  backend:
+    build: ./backend
+    container_name: smart-farm-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=sqlite:///./smart_farm.db
+      - MQTT_BROKER_HOST=mosquitto
+      - MQTT_BROKER_PORT=1883
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4}
+    volumes:
+      - backend_data:/app/data
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+    networks:
+      - farm-network
+
+  # Frontend
+  frontend:
+    build: ./frontend
+    container_name: smart-farm-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - REACT_APP_API_URL=http://localhost:8000
+      - REACT_APP_WS_URL=ws://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - farm-network
+
+  # IoT Device Simulator
+  sensor-simulator:
+    build: ./iot-devices
+    container_name: smart-farm-sensors
+    command: python sensor_simulator.py --mqtt-host mosquitto
+    environment:
+      - MQTT_BROKER_HOST=mosquitto
+      - MQTT_BROKER_PORT=1883
+    depends_on:
+      - mosquitto
+      - backend
+    restart: unless-stopped
+    networks:
+      - farm-network
+
+  # Device Manager
+  device-manager:
+    build: ./iot-devices
+    container_name: smart-farm-device-manager
+    command: python device_manager.py --mqtt-host mosquitto
+    environment:
+      - MQTT_BROKER_HOST=mosquitto
+      - MQTT_BROKER_PORT=1883
+    depends_on:
+      - mosquitto
+      - backend
+    restart: unless-stopped
+    networks:
+      - farm-network
+
+  # Optional: Redis for caching (uncomment if needed)
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: smart-farm-redis
+  #   ports:
+  #     - "6379:6379"
+  #   volumes:
+  #     - redis_data:/data
+  #   restart: unless-stopped
+  #   networks:
+  #     - farm-network
+
+  # Optional: PostgreSQL for production (uncomment if needed)
+  # postgres:
+  #   image: postgres:15-alpine
+  #   container_name: smart-farm-postgres
+  #   environment:
+  #     - POSTGRES_DB=smart_farm
+  #     - POSTGRES_USER=farm_user
+  #     - POSTGRES_PASSWORD=farm_password
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   ports:
+  #     - "5432:5432"
+  #   restart: unless-stopped
+  #   networks:
+  #     - farm-network
+
+volumes:
+  mosquitto_data:
+  mosquitto_logs:
+  backend_data:
+  # redis_data:
+  # postgres_data:
+
+networks:
+  farm-network:
+    driver: bridge
